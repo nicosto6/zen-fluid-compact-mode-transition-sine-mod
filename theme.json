@@ -1,0 +1,23 @@
+{
+  "id": "zen-fluid-compact",
+  "name": "Zen Fluid Compact",
+  "description": "Smooths only the native Compact Mode sidebar toggle animation.",
+  "supportsUnload": false,
+  "scripts": {
+    "JS/zen-fluid-compact.uc.js": {
+      "include": [
+        "chrome://browser/content/browser.xhtml"
+      ]
+    }
+  },
+  "author": "ChatGPT",
+  "version": "1.0.0",
+  "tags": [
+    "animation",
+    "compact-mode",
+    "sidebar"
+  ],
+  "fork": [
+    "zen"
+  ]
+}
