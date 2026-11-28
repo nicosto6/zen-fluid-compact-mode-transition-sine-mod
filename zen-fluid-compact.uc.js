@@ -2,94 +2,104 @@
   if (globalThis.__zenSmoothCompactLoaded) return;
   globalThis.__zenSmoothCompactLoaded = true;
 
-  const DURATION_MS = 420;
+  const DURATION_MS = 450;
   let lastCompactState = null;
-  let isPointerHoveringCompact = false;
+  let isPointerHovering = false;
+  let capturedRects = new Map();
 
-  // Curva a onda pura (easeInOutSine): avvio dolce, centro fluido, chiusura morbida
+  // Curva a onda (easeInOutSine): avvio dolce, centro più rapido, chiusura morbida
   function easeInOutSine(t) {
     return -(Math.cos(Math.PI * t) - 1) / 2;
   }
 
-  function animateWave(el, fromTransform, toTransform, fromOpacity, toOpacity) {
-    if (!el || typeof el.animate !== "function") return;
+  function isCompactModeActive() {
+    const root = document.documentElement;
+    const val = root.getAttribute("zen-compact-mode");
+    return val === "true" || (root.hasAttribute("zen-compact-mode") && val !== "false");
+  }
 
-    const steps = 24;
-    const keyframes = [];
-    for (let i = 0; i <= steps; i++) {
-      const p = i / steps;
-      const e = easeInOutSine(p);
-      const op = fromOpacity + (toOpacity - fromOpacity) * e;
-      keyframes.push({
-        opacity: op,
-        offset: p
-      });
-    }
-
-    el.animate(keyframes, {
-      duration: DURATION_MS,
-      easing: "linear",
-      fill: "none"
+  // Seleziona le icone della barra superiore / header (incluse le 3 icone in alto a sinistra)
+  function getTrackedButtons() {
+    return Array.from(
+      document.querySelectorAll(
+        "#navigator-toolbox toolbarbutton, #TabsToolbar toolbarbutton, #nav-bar toolbarbutton, #PanelUI-button"
+      )
+    ).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.top < 140;
     });
   }
 
-  function isCompactModeActive() {
-    const root = document.documentElement;
-    return (
-      root.getAttribute("zen-compact-mode") === "true" ||
-      root.hasAttribute("zen-compact-mode") && root.getAttribute("zen-compact-mode") !== "false"
-    );
-  }
-
-  function getTargets() {
-    const navButtons = Array.from(
-      document.querySelectorAll("#nav-bar-customization-target > toolbarbutton, #PanelUI-button")
-    );
-    const bookmarks = document.getElementById("PersonalToolbar");
-    return { navButtons, bookmarks };
-  }
-
-  function onCompactToggle(enteringCompact) {
-    if (isPointerHoveringCompact) return;
-
-    const { navButtons, bookmarks } = getTargets();
-
-    // Animazione a onda sull'opacità delle icone senza spostarle dal loro posto
-    for (const btn of navButtons) {
-      animateWave(
-        btn,
-        null,
-        null,
-        enteringCompact ? 1 : 0.82,
-        enteringCompact ? 0.82 : 1
-      );
-    }
-
-    if (bookmarks) {
-      animateWave(
-        bookmarks,
-        null,
-        null,
-        enteringCompact ? 1 : 0.7,
-        enteringCompact ? 0.7 : 1
-      );
+  function capturePositions() {
+    capturedRects.clear();
+    for (const el of getTrackedButtons()) {
+      const rect = el.getBoundingClientRect();
+      capturedRects.set(el, { left: rect.left, top: rect.top });
     }
   }
 
-  // Traccia quando il cursore entra/esce dal bordo/toolbox in Compact Mode
+  function playWaveGlide() {
+    if (isPointerHovering || capturedRects.size === 0) return;
+
+    const steps = 30;
+    const currentButtons = getTrackedButtons();
+
+    for (const el of currentButtons) {
+      const prev = capturedRects.get(el);
+      if (!prev) continue;
+
+      const next = el.getBoundingClientRect();
+      const dx = prev.left - next.left;
+      const dy = prev.top - next.top;
+
+      // Applica l'animazione solo se l'icona si è effettivamente spostata
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+
+      const keyframes = [];
+      for (let i = 0; i <= steps; i++) {
+        const p = i / steps;
+        const e = easeInOutSine(p);
+        const inv = 1 - e;
+        keyframes.push({
+          transform: `translate(${(dx * inv).toFixed(2)}px, ${(dy * inv).toFixed(2)}px)`,
+          offset: p
+        });
+      }
+
+      el.animate(keyframes, {
+        duration: DURATION_MS,
+        easing: "linear",
+        fill: "none"
+      });
+    }
+
+    capturedRects.clear();
+  }
+
+  // Cattura la posizione appena prima che parta il toggle (click o scorciatoia)
+  document.addEventListener("pointerdown", () => {
+    if (!isPointerHovering) capturePositions();
+  }, true);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+      if (!isPointerHovering) capturePositions();
+    }
+  }, true);
+
+  // Evita l'animazione quando si passa solo il mouse sul bordo/toolbox in compact mode
   document.addEventListener("pointerenter", (e) => {
-    if (e.target && e.target.closest && e.target.closest("#navigator-toolbox")) {
-      isPointerHoveringCompact = true;
+    if (e.target && e.target.closest && e.target.closest("#navigator-toolbox, #sidebar-box")) {
+      isPointerHovering = true;
     }
   }, true);
 
   document.addEventListener("pointerleave", (e) => {
-    if (e.target && e.target.closest && e.target.closest("#navigator-toolbox")) {
-      isPointerHoveringCompact = false;
+    if (e.target && e.target.closest && e.target.closest("#navigator-toolbox, #sidebar-box")) {
+      isPointerHovering = false;
     }
   }, true);
 
-  // Osserva il cambio dell'attributo di Compact Mode su documentElement
   const observer = new MutationObserver(() => {
     const current = isCompactModeActive();
     if (lastCompactState === null) {
@@ -98,7 +108,10 @@
     }
     if (current !== lastCompactState) {
       lastCompactState = current;
-      onCompactToggle(current);
+      // Attende il frame in cui Zen ha calcolato la nuova posizione del layout
+      requestAnimationFrame(() => {
+        playWaveGlide();
+      });
     }
   });
 
