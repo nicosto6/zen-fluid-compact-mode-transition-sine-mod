@@ -1,121 +1,118 @@
 (() => {
-  if (globalThis.__zenSmoothCompactLoaded) return;
-  globalThis.__zenSmoothCompactLoaded = true;
+  if (globalThis.__zenSmoothCompactV2) return;
+  globalThis.__zenSmoothCompactV2 = true;
 
   const DURATION_MS = 450;
-  let lastCompactState = null;
-  let isPointerHovering = false;
-  let capturedRects = new Map();
+  let lastCompact = null;
+  let hoverLeftEdge = false;
+  let snapshot = new Map();
 
-  // Curva a onda (easeInOutSine): avvio dolce, centro più rapido, chiusura morbida
-  function easeInOutSine(t) {
-    return -(Math.cos(Math.PI * t) - 1) / 2;
-  }
+  // Onda easeInOutSine: parte piano, accelera al centro, frena dolce
+  const waveEase = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
 
-  function isCompactModeActive() {
+  function getCompactState() {
     const root = document.documentElement;
-    const val = root.getAttribute("zen-compact-mode");
-    return val === "true" || (root.hasAttribute("zen-compact-mode") && val !== "false");
+    return (
+      root.getAttribute("zen-compact-mode") === "true" ||
+      root.hasAttribute("zen-compact-mode") && root.getAttribute("zen-compact-mode") !== "false"
+    );
   }
 
-  // Seleziona le icone della barra superiore / header (incluse le 3 icone in alto a sinistra)
-  function getTrackedButtons() {
-    return Array.from(
-      document.querySelectorAll(
-        "#navigator-toolbox toolbarbutton, #TabsToolbar toolbarbutton, #nav-bar toolbarbutton, #PanelUI-button"
-      )
-    ).filter((el) => {
+  // Prende sidebar, barra superiore e icone visibili (esclusi i preferiti)
+  function getElements() {
+    const selectors = [
+      "#sidebar-box",
+      "#zen-sidebar-main-wrapper",
+      "#nav-bar",
+      "#TabsToolbar",
+      "#nav-bar toolbarbutton",
+      "#TabsToolbar toolbarbutton",
+      "#PanelUI-button"
+    ];
+    return Array.from(document.querySelectorAll(selectors.join(","))).filter((el) => {
+      if (el.closest && el.closest("#PersonalToolbar")) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.top < 140;
+      return r.width > 0 && r.height > 0;
     });
   }
 
-  function capturePositions() {
-    capturedRects.clear();
-    for (const el of getTrackedButtons()) {
-      const rect = el.getBoundingClientRect();
-      capturedRects.set(el, { left: rect.left, top: rect.top });
+  function takeSnapshot() {
+    snapshot.clear();
+    for (const el of getElements()) {
+      const r = el.getBoundingClientRect();
+      snapshot.set(el, { x: r.left, y: r.top, w: r.width });
     }
   }
 
-  function playWaveGlide() {
-    if (isPointerHovering || capturedRects.size === 0) return;
+  function runWaveAnimation() {
+    if (hoverLeftEdge || snapshot.size === 0) return;
 
-    const steps = 30;
-    const currentButtons = getTrackedButtons();
+    const steps = 28;
+    const currentEls = getElements();
 
-    for (const el of currentButtons) {
-      const prev = capturedRects.get(el);
+    for (const el of currentEls) {
+      const prev = snapshot.get(el);
       if (!prev) continue;
 
       const next = el.getBoundingClientRect();
-      const dx = prev.left - next.left;
-      const dy = prev.top - next.top;
+      const dx = prev.x - next.left;
+      const dy = prev.y - next.top;
 
-      // Applica l'animazione solo se l'icona si è effettivamente spostata
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
 
-      const keyframes = [];
+      const frames = [];
       for (let i = 0; i <= steps; i++) {
         const p = i / steps;
-        const e = easeInOutSine(p);
-        const inv = 1 - e;
-        keyframes.push({
-          transform: `translate(${(dx * inv).toFixed(2)}px, ${(dy * inv).toFixed(2)}px)`,
+        const eased = waveEase(p);
+        const rem = 1 - eased;
+        frames.push({
+          transform: `translate(${(dx * rem).toFixed(1)}px, ${(dy * rem).toFixed(1)}px)`,
           offset: p
         });
       }
 
-      el.animate(keyframes, {
+      el.animate(frames, {
         duration: DURATION_MS,
         easing: "linear",
         fill: "none"
       });
     }
 
-    capturedRects.clear();
+    snapshot.clear();
   }
 
-  // Cattura la posizione appena prima che parta il toggle (click o scorciatoia)
-  document.addEventListener("pointerdown", () => {
-    if (!isPointerHovering) capturePositions();
+  // Cattura prima che parta il toggle (click o scorciatoia)
+  window.addEventListener("mousedown", () => {
+    if (!hoverLeftEdge) takeSnapshot();
   }, true);
 
-  document.addEventListener("keydown", (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
-      if (!isPointerHovering) capturePositions();
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && !hoverLeftEdge) {
+      takeSnapshot();
     }
   }, true);
 
-  // Evita l'animazione quando si passa solo il mouse sul bordo/toolbox in compact mode
-  document.addEventListener("pointerenter", (e) => {
-    if (e.target && e.target.closest && e.target.closest("#navigator-toolbox, #sidebar-box")) {
-      isPointerHovering = true;
-    }
-  }, true);
+  // Ignora l'animazione quando richiami la barra col cursore sul bordo sinistro
+  window.addEventListener("mousemove", (e) => {
+    hoverLeftEdge = getCompactState() && e.clientX <= 12;
+  }, { passive: true, capture: true });
 
-  document.addEventListener("pointerleave", (e) => {
-    if (e.target && e.target.closest && e.target.closest("#navigator-toolbox, #sidebar-box")) {
-      isPointerHovering = false;
-    }
-  }, true);
-
-  const observer = new MutationObserver(() => {
-    const current = isCompactModeActive();
-    if (lastCompactState === null) {
-      lastCompactState = current;
+  const obs = new MutationObserver(() => {
+    const now = getCompactState();
+    if (lastCompact === null) {
+      lastCompact = now;
       return;
     }
-    if (current !== lastCompactState) {
-      lastCompactState = current;
-      // Attende il frame in cui Zen ha calcolato la nuova posizione del layout
+    if (now !== lastCompact) {
+      lastCompact = now;
+      // Due rAF permettono a Zen di applicare il nuovo layout prima di invertire lo spostamento
       requestAnimationFrame(() => {
-        playWaveGlide();
+        requestAnimationFrame(() => runWaveAnimation());
       });
     }
   });
 
-  observer.observe(document.documentElement, {
+  obs.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["zen-compact-mode"]
   });
